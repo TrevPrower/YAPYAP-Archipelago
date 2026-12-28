@@ -1,0 +1,7 @@
+decompiled_game/
+releases/
+**/bin/
+**/obj/
+**/publish*/
+**/__pycache__/
+*.pyc
