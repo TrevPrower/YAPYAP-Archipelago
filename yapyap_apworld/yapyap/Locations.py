@@ -148,6 +148,12 @@ for _location_name in QUOTA_LOCATIONS:
     _add_location(_location_name, "Astral Plane")
 
 
+
+POTION_LOCATIONS = ["Drink Potion: PotionEffectHp", "Drink Potion: PotionEffectMaxHp", "Drink Potion: PotionEffectStamina", "Drink Potion: PotionEffectCDR", "Drink Potion: PotionEffectDoubleJump", "Drink Potion: PotionEffectLight", "Drink Potion: PotionEffectStatus", "Drink Potion: PotionEffectRandomStatus"]
+for _n in POTION_LOCATIONS: _add_location(_n, "Dungeon")
+ORB_PICKUP_LOCATIONS = [f"Blue Orb Collected: #{i}" for i in range(1, 11)]
+for _n in ORB_PICKUP_LOCATIONS: _add_location(_n, "Dungeon")
+
 location_name_groups: Dict[str, Set[str]] = {
     "Contracts": set(CONTRACT_LOCATIONS),
     "Wands": {name for name, _wand in WAND_PICKUPS},

@@ -117,6 +117,38 @@ class ContractsRequired(Range):
     default = 10
 
 
+
+class MaxContractChecks(Range):
+    """Maximum number of contract completion locations to include (0-32)."""
+    display_name = "Contract Check Count"
+    range_start = 0
+    range_end = 32
+    default = 32
+
+class MaxSpellChecks(Range):
+    """Maximum number of voice spell cast locations to include (0-36)."""
+    display_name = "Voice Spell Check Count"
+    range_start = 0
+    range_end = 36
+    default = 36
+
+class QuotaSessionChecks(Range):
+    """Number of Quota Met session milestone checks to include (1-5)."""
+    display_name = "Quota Session Check Count"
+    range_start = 1
+    range_end = 5
+    default = 5
+
+class IncludePotionChecks(DefaultOnToggle):
+    """Include 8 checks for drinking each distinct potion type."""
+    display_name = "Include Potion Checks"
+    default = 1
+
+class IncludeOrbChecks(DefaultOnToggle):
+    """Include 10 checks for collecting PropOrb blue orbs in-game."""
+    display_name = "Include Blue Orb Pickup Checks"
+    default = 1
+
 @dataclass
 class YapYapOptions(PerGameCommonOptions):
     nights_per_quota: NightsPerQuota
@@ -130,6 +162,11 @@ class YapYapOptions(PerGameCommonOptions):
     nights_required: NightsRequired
     score_required: ScoreRequired
     contracts_required: ContractsRequired
+    max_contract_checks: MaxContractChecks
+    max_spell_checks: MaxSpellChecks
+    quota_session_checks: QuotaSessionChecks
+    include_potion_checks: IncludePotionChecks
+    include_orb_checks: IncludeOrbChecks
 
 
 yapyap_option_groups = [

@@ -130,7 +130,9 @@ class YapYapWorld(World):
             for _ in range(orb_count):
                 self.multiworld.itempool.append(self.create_item(BLUE_GLOWING_ORB))
 
-        expected = len(location_table)
+        expected = len(self.multiworld.get_unfilled_locations(self.player))
+        while len(self.multiworld.itempool) < expected: self.multiworld.itempool.append(self.create_item(self.get_filler_item_name()))
+        if len(self.multiworld.itempool) > expected: del self.multiworld.itempool[expected:]
         if len(self.multiworld.itempool) < expected:
             raise ValueError(
                 f"YAPYAP item pool has {len(self.multiworld.itempool)} items "

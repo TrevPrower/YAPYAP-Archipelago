@@ -180,6 +180,7 @@ def set_rules(
     """Install access rules for every location and the victory event."""
     # Contracts.
     for location_name in CONTRACT_LOCATIONS:
+        if location_name not in {l.name for l in multiworld.get_locations(player)}: continue
         location = multiworld.get_location(location_name, player)
         contract_rule = CONTRACT_RULES.get(location_name)
         if contract_rule is not None:
@@ -193,6 +194,7 @@ def set_rules(
     for location_name, wand_name in WAND_PICKUPS:
         if wand_name == STARTER_WAND:
             continue
+        if location_name not in {l.name for l in multiworld.get_locations(player)}: continue
         location = multiworld.get_location(location_name, player)
         set_rule(
             location,
@@ -204,6 +206,7 @@ def set_rules(
     for location_name, spell_name, wand_name in VOICE_SPELL_CASTS:
         if spell_name in STARTER_VOICE_SPELLS:
             continue
+        if location_name not in {l.name for l in multiworld.get_locations(player)}: continue
         location = multiworld.get_location(location_name, player)
         set_rule(
             location,
@@ -216,6 +219,7 @@ def set_rules(
     for session, location_name in enumerate(QUOTA_LOCATIONS, start=1):
         if session <= 1:
             continue
+        if location_name not in {l.name for l in multiworld.get_locations(player)}: continue
         location = multiworld.get_location(location_name, player)
         set_rule(
             location,
