@@ -11,3 +11,8 @@ An unofficial [Archipelago](https://archipelago.gg) integration for **YAPYAP**, 
 1. **Generator:** Drop `yapyap.apworld` from Releases into your Archipelago `custom_worlds/` folder and generate a seed with `YAPYAP.yaml`.
 2. **Client Mod:** Extract `YapyapArchipelagoMod_v0.1.0.zip` into your `YAPYAP/BepInEx/` directory (or install via `r2modman`).
 3. **Connect:** Launch YAPYAP, press **F8**, enter your Host, Port, and Slot Name, and click **Connect**.
+
+## Credits & Acknowledgments
+* **Lead Developer & Playtesting:** [TrevPrower](https://github.com)
+* **AI Development & Troubleshooting:** Built with [OpenCode](https://opencode.ai) (`deepseek-v4.1-flash-free` and `flint-v1.1-free`) and Google Gemini.
+* **Framework:** [Archipelago Multiworld Randomizer](https://archipelago.gg) & [BepInEx](https://github.com).
