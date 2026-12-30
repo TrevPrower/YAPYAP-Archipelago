@@ -42,12 +42,16 @@ public sealed class ArchipelagoClient : IDisposable
     private int _port = 38281;
     private string _slotName = "Player";
     private string _password = string.Empty;
+    private string _seedName = string.Empty;
     private bool _connected;
+    private bool _readOnlySync;
 
     public event Action<string> OnStatus;
     public event Action<string, int, int> OnItemReceived;
     public event Action<bool> OnConnectedChanged;
     public event Action<Dictionary<string, object>> OnSlotData;
+    public event Action OnSessionReset;
+    public event Action<string> OnSeedChanged;
 
     public bool IsConnected
     {
@@ -61,6 +65,16 @@ public sealed class ArchipelagoClient : IDisposable
     public bool HasItemMapping => _itemIdToName.Count > 0;
     public bool HasLocationMapping => _locationNameToId.Count > 0;
 
+    /// <summary>
+    /// When true the client still receives items (including VoiceSpell
+    /// unlocks) but never sends LocationChecks or goal status updates. Used by
+    /// co-op clients syncing the same slot in read-only mode.
+    /// </summary>
+    public bool IsReadOnlySync => _readOnlySync;
+
+    /// <summary>Seed name reported by the server's RoomInfo packet.</summary>
+    public string SeedName => _seedName;
+
     /// <summary>Slot data received from the server (option values for this slot).</summary>
     public Dictionary<string, object> SlotData
     {
@@ -73,7 +87,7 @@ public sealed class ArchipelagoClient : IDisposable
         }
     }
 
-    public void Connect(string host, int port, string slotName, string password)
+    public void Connect(string host, int port, string slotName, string password, bool readOnlySync = false)
     {
         Disconnect();
 
@@ -81,13 +95,35 @@ public sealed class ArchipelagoClient : IDisposable
         _port = port > 0 ? port : 38281;
         _slotName = string.IsNullOrWhiteSpace(slotName) ? "Player" : slotName.Trim();
         _password = password ?? string.Empty;
+        _readOnlySync = readOnlySync;
+        _seedName = string.Empty;
+
+        ResetSessionQueues();
+        OnSessionReset?.Invoke();
 
         _cts = new CancellationTokenSource();
         _socket = new ClientWebSocket();
         _socket.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
 
-        Status($"Connecting to {_host}:{_port} as '{_slotName}'...");
+        Status($"Connecting to {_host}:{_port} as '{_slotName}'" +
+               (_readOnlySync ? " [read-only sync]..." : "..."));
         _ = Task.Run(() => RunConnectionAsync(_socket, _cts.Token));
+    }
+
+    private void ResetSessionQueues()
+    {
+        lock (_sync)
+        {
+            while (_pendingLocationChecksByName.TryDequeue(out _))
+            {
+            }
+            _pendingLocationNames.Clear();
+            _pendingLocationIds.Clear();
+            _pendingLocationIdSet.Clear();
+            _sentLocationChecks.Clear();
+            _pendingReceivedItems.Clear();
+            _slotData.Clear();
+        }
     }
 
     public void Disconnect()
@@ -96,6 +132,8 @@ public sealed class ArchipelagoClient : IDisposable
         ClientWebSocket socket = _socket;
         _cts = null;
         _socket = null;
+        _seedName = string.Empty;
+        _readOnlySync = false;
 
         try
         {
@@ -126,11 +164,12 @@ public sealed class ArchipelagoClient : IDisposable
 
         cts?.Dispose();
         SetConnected(false);
+        OnSessionReset?.Invoke();
     }
 
     public void SendLocationCheck(string locationName)
     {
-        if (string.IsNullOrWhiteSpace(locationName))
+        if (string.IsNullOrWhiteSpace(locationName) || _readOnlySync)
         {
             return;
         }
@@ -155,6 +194,11 @@ public sealed class ArchipelagoClient : IDisposable
 
     public bool SendLocationId(int locationId)
     {
+        if (_readOnlySync)
+        {
+            return false;
+        }
+
         lock (_sync)
         {
             if (_sentLocationChecks.Contains(locationId) ||
@@ -179,6 +223,11 @@ public sealed class ArchipelagoClient : IDisposable
 
     private void SendLocationPacket(int locationId)
     {
+        if (_readOnlySync)
+        {
+            return;
+        }
+
         JObject packet = new()
         {
             ["cmd"] = "LocationChecks",
@@ -333,8 +382,16 @@ public sealed class ArchipelagoClient : IDisposable
         switch (cmd)
         {
             case "RoomInfo":
-                Status($"RoomInfo: seed={packet.Value<string>("seed_name") ?? "?"}");
+            {
+                string seed = packet.Value<string>("seed_name") ?? string.Empty;
+                Status($"RoomInfo: seed={(string.IsNullOrEmpty(seed) ? "?" : seed)}");
+                if (!string.Equals(seed, _seedName, StringComparison.Ordinal))
+                {
+                    _seedName = seed;
+                    OnSeedChanged?.Invoke(seed);
+                }
                 break;
+            }
 
             case "Connected":
                 SetConnected(true);

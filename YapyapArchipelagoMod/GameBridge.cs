@@ -101,9 +101,24 @@ public static class GameBridge
     private static int _nightsSurvived;
     private static int _vandalismScore;
     private static int _contractsCompleted;
+    private static int _baselineScore;
+    private static int _baselineNights;
+    private static int _baselineContracts;
+    private static bool _archipelagoConnected;
+    private static bool _sessionActive;
+    private static bool _baselinesCaptured;
     private static readonly HashSet<string> _grantedWands =
         new(StringComparer.Ordinal) { "Wand of Winds" };
     private static bool _statusUpdateSent;
+
+    /// <summary>
+    /// True only after the Archipelago server has acknowledged the connection
+    /// AND the local game is running an authoritative lobby/round
+    /// (NetworkServer.active). Prevents save-loaded scores/nights from
+    /// immediately satisfying the goal.
+    /// </summary>
+    public static bool IsSessionActive => _sessionActive;
+    public static bool IsArchipelagoConnected => _archipelagoConnected;
 
     private static readonly FieldInfo AllSpellsField =
         typeof(VoiceSpell).GetField("allSpells", BindingFlags.Instance | BindingFlags.NonPublic);
@@ -123,6 +138,148 @@ public static class GameBridge
         ScoreRequired = scoreRequired;
         ContractsRequired = contractsRequired;
     }
+
+    /// <summary>
+    /// Reset all goal counters, baselines, and session state. Called on
+    /// disconnect, on a new connection, and when the server announces a new
+    /// seed so a previous run can never leak into the next goal check.
+    /// </summary>
+    public static void ResetGoalState()
+    {
+        _blueOrbsCollected = 0;
+        _nightsSurvived = 0;
+        _vandalismScore = 0;
+        _contractsCompleted = 0;
+        _baselineScore = 0;
+        _baselineNights = 0;
+        _baselineContracts = 0;
+        _baselinesCaptured = false;
+        _sessionActive = false;
+        _statusUpdateSent = false;
+    }
+
+    /// <summary>Called (on the main thread) once the Archipelago Connected packet arrives.</summary>
+    public static void OnArchipelagoConnected()
+    {
+        ResetGoalState();
+        _archipelagoConnected = true;
+        CaptureBaselinesIfPossible();
+        TryActivateSession();
+        YapyapArchipelagoPlugin.Instance?.Log.LogInfo(
+            "[Goal] Archipelago connected; waiting for active lobby/round before counting progress.");
+    }
+
+    /// <summary>Called when the Archipelago connection closes.</summary>
+    public static void OnArchipelagoDisconnected()
+    {
+        _archipelagoConnected = false;
+        ResetGoalState();
+        YapyapArchipelagoPlugin.Instance?.Log.LogInfo(
+            "[Goal] Archipelago disconnected; goal counters reset.");
+    }
+
+    /// <summary>Called when the server identifies a new seed (RoomInfo).</summary>
+    public static void OnNewSeedConnection(string seedName)
+    {
+        ResetGoalState();
+        CaptureBaselinesIfPossible();
+        TryActivateSession();
+        YapyapArchipelagoPlugin.Instance?.Log.LogInfo(
+            $"[Goal] New seed connection '{seedName ?? "?"}'; goal counters reset.");
+    }
+
+    /// <summary>
+    /// Capture the save's existing score/night/contract values so only progress
+    /// earned while connected to this Archipelago run counts toward the goal.
+    /// </summary>
+    public static void CaptureBaselinesIfPossible()
+    {
+        GameManager manager = GameManager.Instance;
+        if (manager == null)
+        {
+            return;
+        }
+
+        _baselineScore = Math.Max(0, manager.TotalScore);
+        int nights = manager.TotalRoundsPlayed > 0
+            ? manager.TotalRoundsPlayed
+            : manager.CurrentRound;
+        _baselineNights = Math.Max(0, nights);
+
+        int completedContracts = CountCompletedContracts();
+        if (_contractsCompleted < completedContracts)
+        {
+            _contractsCompleted = completedContracts;
+        }
+        _baselineContracts = Math.Max(0, _contractsCompleted);
+
+        if (_vandalismScore < _baselineScore)
+        {
+            _vandalismScore = _baselineScore;
+        }
+        if (_nightsSurvived < _baselineNights)
+        {
+            _nightsSurvived = _baselineNights;
+        }
+
+        _baselinesCaptured = true;
+        YapyapArchipelagoPlugin.Instance?.Log.LogInfo(
+            $"[Goal] Save baselines captured: score={_baselineScore}, nights={_baselineNights}, contracts={_baselineContracts}.");
+    }
+
+    private static int CountCompletedContracts()
+    {
+        try
+        {
+            DungeonTasks tasks = DungeonTasks.Instance;
+            if (tasks == null || tasks.ActiveTasks == null)
+            {
+                return 0;
+            }
+
+            int count = 0;
+            foreach (GameplayTask task in tasks.ActiveTasks)
+            {
+                if (task != null && task.isCompleted)
+                {
+                    count++;
+                }
+            }
+            return count;
+        }
+        catch
+        {
+            return 0;
+        }
+    }
+
+    private static void TryActivateSession()
+    {
+        if (_sessionActive || !_archipelagoConnected)
+        {
+            return;
+        }
+
+        GameManager manager = GameManager.Instance;
+        if (!NetworkServer.active || manager == null)
+        {
+            return;
+        }
+
+        if (!_baselinesCaptured)
+        {
+            CaptureBaselinesIfPossible();
+        }
+
+        _sessionActive = true;
+        YapyapArchipelagoPlugin.Instance?.Log.LogInfo(
+            "[Goal] Session active in lobby/round; counting progress earned during this run.");
+    }
+
+    private static int BlueOrbsProgress => Math.Max(0, _blueOrbsCollected);
+    private static int NightsProgress => Math.Max(0, _nightsSurvived - _baselineNights);
+    private static int ScoreProgress => Math.Max(0, _vandalismScore - _baselineScore);
+    private static int ContractsProgress => Math.Max(0, _contractsCompleted - _baselineContracts);
 
     public static void NoteBlueOrbCollected()
     {
@@ -179,13 +336,13 @@ public static class GameBridge
         switch (Goal)
         {
             case GoalBlueOrbs:
-                return _blueOrbsCollected >= BlueOrbsRequired;
+                return BlueOrbsProgress >= BlueOrbsRequired;
             case GoalSurviveNights:
-                return _nightsSurvived >= NightsRequired;
+                return NightsProgress >= NightsRequired;
             case GoalVandalismScore:
-                return _vandalismScore >= ScoreRequired;
+                return ScoreProgress >= ScoreRequired;
             case GoalContractMaster:
-                return _contractsCompleted >= ContractsRequired;
+                return ContractsProgress >= ContractsRequired;
             case GoalFullSpellbook:
                 return IsFullSpellbookComplete();
             default:
@@ -199,11 +356,23 @@ public static class GameBridge
     /// </summary>
     public static void UpdateGoalProgress()
     {
-        if (IsGoalComplete() && !_statusUpdateSent)
+        TryActivateSession();
+
+        if (!_sessionActive || _statusUpdateSent)
+        {
+            return;
+        }
+
+        ArchipelagoClient client = YapyapArchipelagoPlugin.Instance?.Client;
+        if (client == null || client.IsReadOnlySync)
+        {
+            return;
+        }
+
+        if (IsGoalComplete())
         {
             _statusUpdateSent = true;
-            ArchipelagoClient client = YapyapArchipelagoPlugin.Instance?.Client;
-            client?.SendStatusUpdate();
+            client.SendStatusUpdate();
         }
     }
 
@@ -218,13 +387,13 @@ public static class GameBridge
         switch (Goal)
         {
             case GoalBlueOrbs:
-                return $"Goal: Blue Glowing Orbs  {_blueOrbsCollected}/{BlueOrbsRequired}";
+                return $"Goal: Blue Glowing Orbs  {BlueOrbsProgress}/{BlueOrbsRequired}";
             case GoalSurviveNights:
-                return $"Goal: Survive Nights  {_nightsSurvived}/{NightsRequired}";
+                return $"Goal: Survive Nights  {NightsProgress}/{NightsRequired}";
             case GoalVandalismScore:
-                return $"Goal: Vandalism Score  {_vandalismScore}/{ScoreRequired}";
+                return $"Goal: Vandalism Score  {ScoreProgress}/{ScoreRequired}";
             case GoalContractMaster:
-                return $"Goal: Contract Master  {_contractsCompleted}/{ContractsRequired}";
+                return $"Goal: Contract Master  {ContractsProgress}/{ContractsRequired}";
             case GoalFullSpellbook:
             {
                 int unlockedSpells = 0;
@@ -397,7 +566,7 @@ public static class GameBridge
         }
     }
 
-    private static void UnlockVoiceSpell(string spellName)
+    private static void UnlockVoiceSpell(string spellName, bool broadcast = true)
     {
         if (string.IsNullOrWhiteSpace(spellName) || !IsApVoiceSpell(spellName))
         {
@@ -412,6 +581,26 @@ public static class GameBridge
         YapyapArchipelagoPlugin.Instance?.Log.LogInfo(
             $"[Item] Unlocked voice spell '{spellName}'.");
         RefreshVoiceSpellCollections();
+
+        if (broadcast && NetworkServer.active)
+        {
+            CoopSync.BroadcastVoiceSpellUnlock(spellName);
+        }
+    }
+
+    /// <summary>
+    /// Apply a VoiceSpell unlock broadcast from the co-op host. Does not
+    /// re-broadcast and never reports location checks on non-host clients.
+    /// </summary>
+    public static void ApplyRemoteVoiceSpellUnlock(string spellName)
+    {
+        UnlockVoiceSpell(spellName, broadcast: false);
+    }
+
+    /// <summary>Snapshot of unlocked voice spells for late-joining co-op clients.</summary>
+    public static List<string> GetUnlockedVoiceSpells()
+    {
+        return new List<string>(UnlockedVoiceSpells);
     }
 
     private static void RefreshVoiceSpellCollections()

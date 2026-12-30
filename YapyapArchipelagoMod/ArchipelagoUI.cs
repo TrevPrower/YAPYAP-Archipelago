@@ -26,6 +26,7 @@ public sealed class ArchipelagoUI : MonoBehaviour
     private string _port = "38281";
     private string _slotName = "Player";
     private string _password = string.Empty;
+    private bool _readOnlySync;
 
     private YapyapArchipelagoPlugin Plugin => YapyapArchipelagoPlugin.Instance;
 
@@ -38,8 +39,10 @@ public sealed class ArchipelagoUI : MonoBehaviour
             _port = plugin.ConfiguredPort.ToString();
             _slotName = plugin.ConfiguredSlotName;
             _password = plugin.ConfiguredPassword ?? string.Empty;
+            _readOnlySync = plugin.ReadOnlySync;
             plugin.Client.OnStatus += HandleStatus;
             plugin.Client.OnConnectedChanged += HandleConnectedChanged;
+            plugin.OnEndpointAutoFilled += HandleEndpointAutoFilled;
         }
 
         _initialized = true;
@@ -48,10 +51,24 @@ public sealed class ArchipelagoUI : MonoBehaviour
     private void OnDestroy()
     {
         YapyapArchipelagoPlugin plugin = Plugin;
-        if (plugin?.Client != null && _initialized)
+        if (plugin != null && _initialized)
         {
-            plugin.Client.OnStatus -= HandleStatus;
-            plugin.Client.OnConnectedChanged -= HandleConnectedChanged;
+            plugin.OnEndpointAutoFilled -= HandleEndpointAutoFilled;
+            if (plugin.Client != null)
+            {
+                plugin.Client.OnStatus -= HandleStatus;
+                plugin.Client.OnConnectedChanged -= HandleConnectedChanged;
+            }
+        }
+    }
+
+    private void HandleEndpointAutoFilled(string host, int port, string slotName)
+    {
+        _host = host ?? string.Empty;
+        _port = port.ToString();
+        if (!string.IsNullOrWhiteSpace(slotName))
+        {
+            _slotName = slotName;
         }
     }
 
@@ -176,6 +193,15 @@ public sealed class ArchipelagoUI : MonoBehaviour
         GUILayout.Label("Password", GUILayout.Width(80f));
         _password = GUILayout.PasswordField(_password ?? string.Empty, '*');
         GUILayout.EndHorizontal();
+
+        bool readOnlySync = GUILayout.Toggle(
+            _readOnlySync,
+            "Read-only co-op sync (receive items, don't send checks)");
+        if (readOnlySync != _readOnlySync)
+        {
+            _readOnlySync = readOnlySync;
+            plugin.ReadOnlySync = readOnlySync;
+        }
 
         GUILayout.Space(6f);
         GUILayout.BeginHorizontal();

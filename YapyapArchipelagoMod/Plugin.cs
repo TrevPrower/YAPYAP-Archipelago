@@ -14,7 +14,7 @@ public class YapyapArchipelagoPlugin : BaseUnityPlugin
 {
     public const string PluginGuid = "yapyap.archipelago";
     public const string PluginName = "YAPYAP Archipelago";
-    public const string PluginVersion = "0.1.0";
+    public const string PluginVersion = "0.3.0";
 
     public static YapyapArchipelagoPlugin Instance { get; private set; }
 
@@ -28,8 +28,11 @@ public class YapyapArchipelagoPlugin : BaseUnityPlugin
     private ConfigEntry<string> _slotName;
     private ConfigEntry<string> _password;
     private ConfigEntry<bool> _autoConnect;
+    private ConfigEntry<bool> _readOnlySync;
+    private ConfigEntry<bool> _autoFillFromLobby;
 
     public ArchipelagoClient Client { get; private set; }
+    public event Action<string, int, string> OnEndpointAutoFilled;
     public ManualLogSource Log => Logger;
 
     private void Awake()
@@ -41,11 +44,39 @@ public class YapyapArchipelagoPlugin : BaseUnityPlugin
         _slotName = Config.Bind("Archipelago", "SlotName", "Player", "Archipelago slot name.");
         _password = Config.Bind("Archipelago", "Password", string.Empty, "Archipelago room password (optional).");
         _autoConnect = Config.Bind("Archipelago", "AutoConnect", true, "Connect automatically on game start.");
+        _readOnlySync = Config.Bind(
+            "Archipelago",
+            "ReadOnlySync",
+            false,
+            "Co-op client mode: receive items/VoiceSpell unlocks without sending location checks.");
+        _autoFillFromLobby = Config.Bind(
+            "Archipelago",
+            "AutoFillFromLobby",
+            true,
+            "Auto-fill Archipelago host/port/slot from [AP] Steam lobby data when joining a host.");
 
         Client = new ArchipelagoClient();
-        Client.OnSlotData += HandleSlotData;
+        Client.OnSlotData += data => Enqueue(() => HandleSlotData(data));
         Client.OnStatus += message => Logger.LogInfo(message);
-        Client.OnConnectedChanged += connected => Logger.LogInfo(connected ? "Archipelago connected." : "Archipelago disconnected.");
+        Client.OnConnectedChanged += connected =>
+        {
+            Logger.LogInfo(connected ? "Archipelago connected." : "Archipelago disconnected.");
+            Enqueue(() =>
+            {
+                if (connected)
+                {
+                    GameBridge.OnArchipelagoConnected();
+                }
+                else
+                {
+                    GameBridge.OnArchipelagoDisconnected();
+                }
+            });
+        };
+        Client.OnSessionReset += () =>
+            Enqueue(() => GameBridge.ResetGoalState());
+        Client.OnSeedChanged += seed =>
+            Enqueue(() => GameBridge.OnNewSeedConnection(seed));
         Client.OnItemReceived += (itemName, itemId, index) =>
             Enqueue(() => ApplyItem(itemName, itemId, index));
 
@@ -83,6 +114,9 @@ public class YapyapArchipelagoPlugin : BaseUnityPlugin
 
         // Apply items that arrived before GameManager/Pawn were ready.
         GameBridge.ProcessPendingItems();
+
+        // Tag hosted Steam lobbies with [AP] / ap_host / ap_port while connected.
+        LobbySync.Update();
 
         // Check the active goal and send the StatusUpdate packet once the
         // goal condition is met.
@@ -133,9 +167,17 @@ public class YapyapArchipelagoPlugin : BaseUnityPlugin
     public string ConfiguredSlotName => _slotName.Value;
     public string ConfiguredPassword => _password.Value;
 
+    public bool ReadOnlySync
+    {
+        get => _readOnlySync.Value;
+        set => _readOnlySync.Value = value;
+    }
+
+    public bool AutoFillFromLobby => _autoFillFromLobby.Value;
+
     public void Connect()
     {
-        Client.Connect(_host.Value, _port.Value, _slotName.Value, _password.Value);
+        Client.Connect(_host.Value, _port.Value, _slotName.Value, _password.Value, _readOnlySync.Value);
     }
 
     public void ConnectTo(string host, int port, string slotName, string password)
@@ -144,7 +186,28 @@ public class YapyapArchipelagoPlugin : BaseUnityPlugin
         _port.Value = port > 0 ? port : 38281;
         _slotName.Value = slotName ?? string.Empty;
         _password.Value = password ?? string.Empty;
-        Client.Connect(_host.Value, _port.Value, _slotName.Value, _password.Value);
+        Client.Connect(_host.Value, _port.Value, _slotName.Value, _password.Value, _readOnlySync.Value);
+    }
+
+    public void AutoFillFromLobbyData(string host, int port, string slotName)
+    {
+        if (!string.IsNullOrWhiteSpace(host))
+        {
+            _host.Value = host.Trim();
+        }
+        if (port > 0)
+        {
+            _port.Value = port;
+        }
+        if (!string.IsNullOrWhiteSpace(slotName))
+        {
+            _slotName.Value = slotName.Trim();
+        }
+
+        Logger.LogInfo(
+            $"[Lobby] Auto-filled Archipelago connection from [AP] lobby: " +
+            $"{_host.Value}:{_port.Value} slot='{_slotName.Value}'");
+        OnEndpointAutoFilled?.Invoke(_host.Value, _port.Value, _slotName.Value);
     }
 
     public void Disconnect()
