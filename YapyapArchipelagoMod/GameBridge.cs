@@ -84,6 +84,17 @@ public static class GameBridge
     /// </summary>
     public static bool HubKeyUnlocked { get; private set; }
 
+    /// <summary>
+    /// True unless the user explicitly disabled the Archipelago randomizer in
+    /// the F8 panel. When disabled the game should behave like vanilla.
+    /// </summary>
+    public static bool IsArchipelagoEnabled =>
+        YapyapArchipelagoPlugin.Instance == null || YapyapArchipelagoPlugin.Instance.ArchipelagoEnabled;
+
+    private static bool IsTeammateRole =>
+        YapyapArchipelagoPlugin.Instance != null &&
+        YapyapArchipelagoPlugin.Instance.Role == ArchipelagoRole.Teammate;
+
     // ---- Multi-goal state ----
     public const int GoalBlueOrbs = 0;
     public const int GoalSurviveNights = 1;
@@ -158,9 +169,35 @@ public static class GameBridge
         _statusUpdateSent = false;
     }
 
+    /// <summary>
+    /// Apply a runtime enable/disable toggle. Disabling clears all pending AP
+    /// state so the game returns to a clean vanilla run; both directions
+    /// refresh the voice spell lists.
+    /// </summary>
+    public static void OnArchipelagoEnabledChanged(bool enabled)
+    {
+        ResetGoalState();
+        _archipelagoConnected = false;
+
+        if (!enabled)
+        {
+            PendingServerItems.Clear();
+            HubKeyUnlocked = false;
+            YapyapArchipelagoPlugin.Instance?.Log.LogInfo(
+                "[Mode] Archipelago disabled; voice spells unlocked, check reporting and goals disabled.");
+        }
+
+        RefreshVoiceSpellCollections();
+    }
+
     /// <summary>Called (on the main thread) once the Archipelago Connected packet arrives.</summary>
     public static void OnArchipelagoConnected()
     {
+        if (!IsArchipelagoEnabled)
+        {
+            return;
+        }
+
         ResetGoalState();
         _archipelagoConnected = true;
         CaptureBaselinesIfPossible();
@@ -328,7 +365,7 @@ public static class GameBridge
     /// <summary>True when the active goal's threshold has been reached.</summary>
     public static bool IsGoalComplete()
     {
-        if (Goal < 0)
+        if (!IsArchipelagoEnabled || IsTeammateRole || Goal < 0)
         {
             return false;
         }
@@ -356,6 +393,11 @@ public static class GameBridge
     /// </summary>
     public static void UpdateGoalProgress()
     {
+        if (!IsArchipelagoEnabled)
+        {
+            return;
+        }
+
         TryActivateSession();
 
         if (!_sessionActive || _statusUpdateSent)
@@ -364,7 +406,7 @@ public static class GameBridge
         }
 
         ArchipelagoClient client = YapyapArchipelagoPlugin.Instance?.Client;
-        if (client == null || client.IsReadOnlySync)
+        if (client == null || client.IsTeammate)
         {
             return;
         }
@@ -379,7 +421,7 @@ public static class GameBridge
     /// <summary>Human readable progress text for the F8 UI overlay.</summary>
     public static string GetGoalProgressText()
     {
-        if (Goal < 0)
+        if (!IsArchipelagoEnabled || Goal < 0)
         {
             return null;
         }
@@ -426,6 +468,12 @@ public static class GameBridge
             return false;
         }
 
+        if (!IsArchipelagoEnabled)
+        {
+            // Vanilla mode: every voice spell is available.
+            return true;
+        }
+
         if (!IsApVoiceSpell(spellName))
         {
             // Non-AP spells (for example SELF-IGNIS, which has no voice command)
@@ -438,7 +486,7 @@ public static class GameBridge
 
     public static void ApplyItem(string itemName, int itemId)
     {
-        if (string.IsNullOrWhiteSpace(itemName))
+        if (string.IsNullOrWhiteSpace(itemName) || !IsArchipelagoEnabled || IsTeammateRole)
         {
             return;
         }
@@ -542,6 +590,12 @@ public static class GameBridge
 
     public static void ProcessPendingItems()
     {
+        if (!IsArchipelagoEnabled)
+        {
+            PendingServerItems.Clear();
+            return;
+        }
+
         if (PendingServerItems.Count == 0 || !NetworkServer.active)
         {
             return;

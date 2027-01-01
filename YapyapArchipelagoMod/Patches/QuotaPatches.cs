@@ -13,7 +13,7 @@ internal static class NightStartedPatch
     [HarmonyPostfix]
     private static void Postfix(GameManager __instance)
     {
-        if (!NetworkServer.active || __instance == null)
+        if (!GameBridge.IsArchipelagoEnabled || !NetworkServer.active || __instance == null)
         {
             return;
         }
@@ -39,7 +39,7 @@ internal static class NightFinishedPatch
     [HarmonyPostfix]
     private static void Postfix(GameManager __instance)
     {
-        if (!NetworkServer.active || __instance == null)
+        if (!GameBridge.IsArchipelagoEnabled || !NetworkServer.active || __instance == null)
         {
             return;
         }
@@ -64,7 +64,7 @@ internal static class QuotaOutcomePatch
     [HarmonyPrefix]
     private static void Prefix(bool reachedQuota)
     {
-        if (!NetworkServer.active || !reachedQuota)
+        if (!GameBridge.IsArchipelagoEnabled || !NetworkServer.active || !reachedQuota)
         {
             return;
         }
@@ -109,7 +109,7 @@ internal static class HubKeyPersistencePatch
     [HarmonyPrefix]
     private static void Prefix(ref bool unlocked)
     {
-        if (!unlocked && GameBridge.HubKeyUnlocked)
+        if (!unlocked && GameBridge.IsArchipelagoEnabled && GameBridge.HubKeyUnlocked)
         {
             unlocked = true;
         }
@@ -126,7 +126,7 @@ internal static class TotalScoreSetPatch
     [HarmonyPostfix]
     private static void Postfix(GameManager __instance)
     {
-        if (__instance != null)
+        if (GameBridge.IsArchipelagoEnabled && __instance != null)
         {
             GameBridge.SetVandalismScore(__instance.TotalScore);
         }

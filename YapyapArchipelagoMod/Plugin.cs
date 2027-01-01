@@ -5,6 +5,7 @@ using BepInEx;
 using BepInEx.Configuration;
 using BepInEx.Logging;
 using HarmonyLib;
+using Mirror;
 using UnityEngine;
 
 namespace YapyapArchipelagoMod;
@@ -14,7 +15,7 @@ public class YapyapArchipelagoPlugin : BaseUnityPlugin
 {
     public const string PluginGuid = "yapyap.archipelago";
     public const string PluginName = "YAPYAP Archipelago";
-    public const string PluginVersion = "0.3.0";
+    public const string PluginVersion = "0.4.0";
 
     public static YapyapArchipelagoPlugin Instance { get; private set; }
 
@@ -28,8 +29,10 @@ public class YapyapArchipelagoPlugin : BaseUnityPlugin
     private ConfigEntry<string> _slotName;
     private ConfigEntry<string> _password;
     private ConfigEntry<bool> _autoConnect;
-    private ConfigEntry<bool> _readOnlySync;
+    private ConfigEntry<bool> _archipelagoEnabled;
+    private ConfigEntry<string> _role;
     private ConfigEntry<bool> _autoFillFromLobby;
+    private bool _wasGuest;
 
     public ArchipelagoClient Client { get; private set; }
     public event Action<string, int, string> OnEndpointAutoFilled;
@@ -44,11 +47,16 @@ public class YapyapArchipelagoPlugin : BaseUnityPlugin
         _slotName = Config.Bind("Archipelago", "SlotName", "Player", "Archipelago slot name.");
         _password = Config.Bind("Archipelago", "Password", string.Empty, "Archipelago room password (optional).");
         _autoConnect = Config.Bind("Archipelago", "AutoConnect", true, "Connect automatically on game start.");
-        _readOnlySync = Config.Bind(
+        _archipelagoEnabled = Config.Bind(
             "Archipelago",
-            "ReadOnlySync",
-            false,
-            "Co-op client mode: receive items/VoiceSpell unlocks without sending location checks.");
+            "ArchipelagoEnabled",
+            true,
+            "Enable Archipelago randomizer features. Uncheck to play a vanilla run without uninstalling the mod.");
+        _role = Config.Bind(
+            "Archipelago",
+            "Role",
+            nameof(ArchipelagoRole.HostOrSolo),
+            "Co-op role: HostOrSolo (sends checks & applies all items) or Teammate (co-op guest, syncs voice spells & log only).");
         _autoFillFromLobby = Config.Bind(
             "Archipelago",
             "AutoFillFromLobby",
@@ -77,8 +85,9 @@ public class YapyapArchipelagoPlugin : BaseUnityPlugin
             Enqueue(() => GameBridge.ResetGoalState());
         Client.OnSeedChanged += seed =>
             Enqueue(() => GameBridge.OnNewSeedConnection(seed));
+        Client.Role = Role;
         Client.OnItemReceived += (itemName, itemId, index) =>
-            Enqueue(() => ApplyItem(itemName, itemId, index));
+            Enqueue(() => HandleItemReceived(itemName, itemId, index));
 
         _harmony = new Harmony(PluginGuid);
         _harmony.PatchAll(typeof(YapyapArchipelagoPlugin).Assembly);
@@ -92,7 +101,7 @@ public class YapyapArchipelagoPlugin : BaseUnityPlugin
 
     private void Start()
     {
-        if (_autoConnect.Value)
+        if (ArchipelagoEnabled && _autoConnect.Value)
         {
             Connect();
         }
@@ -111,6 +120,8 @@ public class YapyapArchipelagoPlugin : BaseUnityPlugin
                 Logger.LogError($"Main-thread action failed: {ex}");
             }
         }
+
+        UpdateRoleFromMultiplayer();
 
         // Apply items that arrived before GameManager/Pawn were ready.
         GameBridge.ProcessPendingItems();
@@ -167,17 +178,77 @@ public class YapyapArchipelagoPlugin : BaseUnityPlugin
     public string ConfiguredSlotName => _slotName.Value;
     public string ConfiguredPassword => _password.Value;
 
-    public bool ReadOnlySync
+    public bool ArchipelagoEnabled
     {
-        get => _readOnlySync.Value;
-        set => _readOnlySync.Value = value;
+        get => _archipelagoEnabled.Value;
+        set
+        {
+            if (_archipelagoEnabled.Value == value)
+            {
+                return;
+            }
+
+            _archipelagoEnabled.Value = value;
+            Logger.LogInfo(value
+                ? "[Mode] Archipelago randomizer enabled."
+                : "[Mode] Archipelago randomizer disabled; playing vanilla.");
+
+            if (!value)
+            {
+                Disconnect();
+            }
+
+            GameBridge.OnArchipelagoEnabledChanged(value);
+        }
+    }
+
+    public ArchipelagoRole Role
+    {
+        get
+        {
+            return Enum.TryParse(_role.Value, ignoreCase: true, out ArchipelagoRole role)
+                ? role
+                : ArchipelagoRole.HostOrSolo;
+        }
+        set
+        {
+            string roleName = value.ToString();
+            if (!string.Equals(_role.Value, roleName, StringComparison.OrdinalIgnoreCase))
+            {
+                _role.Value = roleName;
+                Logger.LogInfo($"[Role] Switched to {value}.");
+            }
+
+            if (Client != null)
+            {
+                Client.Role = value;
+            }
+        }
     }
 
     public bool AutoFillFromLobby => _autoFillFromLobby.Value;
 
+    private void UpdateRoleFromMultiplayer()
+    {
+        bool isGuest = NetworkClient.active && !NetworkServer.active;
+        if (isGuest == _wasGuest)
+        {
+            return;
+        }
+
+        _wasGuest = isGuest;
+        Role = isGuest ? ArchipelagoRole.Teammate : ArchipelagoRole.HostOrSolo;
+    }
+
     public void Connect()
     {
-        Client.Connect(_host.Value, _port.Value, _slotName.Value, _password.Value, _readOnlySync.Value);
+        if (!ArchipelagoEnabled)
+        {
+            Logger.LogInfo("[Mode] Archipelago disabled; skipping connection.");
+            return;
+        }
+
+        Client.Connect(_host.Value, _port.Value, _slotName.Value, _password.Value, Role);
     }
 
     public void ConnectTo(string host, int port, string slotName, string password)
@@ -186,7 +257,13 @@ public class YapyapArchipelagoPlugin : BaseUnityPlugin
         _port.Value = port > 0 ? port : 38281;
         _slotName.Value = slotName ?? string.Empty;
         _password.Value = password ?? string.Empty;
-        Client.Connect(_host.Value, _port.Value, _slotName.Value, _password.Value, _readOnlySync.Value);
+        if (!ArchipelagoEnabled)
+        {
+            Logger.LogInfo("[Mode] Archipelago disabled; skipping connection.");
+            return;
+        }
+
+        Client.Connect(_host.Value, _port.Value, _slotName.Value, _password.Value, Role);
     }
 
     public void AutoFillFromLobbyData(string host, int port, string slotName)
@@ -229,7 +306,12 @@ public class YapyapArchipelagoPlugin : BaseUnityPlugin
     /// </summary>
     public void ReportCheck(string locationName)
     {
-        if (string.IsNullOrWhiteSpace(locationName))
+        if (string.IsNullOrWhiteSpace(locationName) || !ArchipelagoEnabled)
+        {
+            return;
+        }
+
+        if (Role == ArchipelagoRole.Teammate)
         {
             return;
         }
@@ -251,9 +333,15 @@ public class YapyapArchipelagoPlugin : BaseUnityPlugin
         Instance?.ReportCheck(locationName);
     }
 
-    private void ApplyItem(string itemName, int itemId, int index)
+    private void HandleItemReceived(string itemName, int itemId, int index)
     {
         Logger.LogInfo($"[Item] {itemName} (id={itemId}, index={index})");
+        if (!ArchipelagoEnabled || Role == ArchipelagoRole.Teammate)
+        {
+            Logger.LogInfo($"[Item] Ignoring '{itemName}' in {Role} mode (host applies items).");
+            return;
+        }
+
         GameBridge.ApplyItem(itemName, itemId);
     }
 }

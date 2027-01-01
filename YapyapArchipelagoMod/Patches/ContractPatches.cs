@@ -15,7 +15,7 @@ internal static class ContractCompletedPatch
     [HarmonyPostfix]
     private static void Postfix(GameplayTask task)
     {
-        if (!NetworkServer.active || task == null || task.SourceSO == null)
+        if (!GameBridge.IsArchipelagoEnabled || !NetworkServer.active || task == null || task.SourceSO == null)
         {
             return;
         }

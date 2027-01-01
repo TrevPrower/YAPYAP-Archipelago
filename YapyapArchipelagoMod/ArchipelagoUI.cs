@@ -26,7 +26,8 @@ public sealed class ArchipelagoUI : MonoBehaviour
     private string _port = "38281";
     private string _slotName = "Player";
     private string _password = string.Empty;
-    private bool _readOnlySync;
+    private bool _archipelagoEnabled = true;
+    private ArchipelagoRole _role = ArchipelagoRole.HostOrSolo;
 
     private YapyapArchipelagoPlugin Plugin => YapyapArchipelagoPlugin.Instance;
 
@@ -39,7 +40,8 @@ public sealed class ArchipelagoUI : MonoBehaviour
             _port = plugin.ConfiguredPort.ToString();
             _slotName = plugin.ConfiguredSlotName;
             _password = plugin.ConfiguredPassword ?? string.Empty;
-            _readOnlySync = plugin.ReadOnlySync;
+            _archipelagoEnabled = plugin.ArchipelagoEnabled;
+            _role = plugin.Role;
             plugin.Client.OnStatus += HandleStatus;
             plugin.Client.OnConnectedChanged += HandleConnectedChanged;
             plugin.OnEndpointAutoFilled += HandleEndpointAutoFilled;
@@ -77,6 +79,14 @@ public sealed class ArchipelagoUI : MonoBehaviour
         if (WasF8PressedThisFrame())
         {
             _visible = !_visible;
+        }
+
+        YapyapArchipelagoPlugin plugin = Plugin;
+        if (plugin != null)
+        {
+            // Keep the UI in sync with automatic role changes (co-op host/client).
+            _archipelagoEnabled = plugin.ArchipelagoEnabled;
+            _role = plugin.Role;
         }
 
         while (_pendingLines.TryDequeue(out string line))
@@ -161,11 +171,28 @@ public sealed class ArchipelagoUI : MonoBehaviour
             return;
         }
 
+        bool enabled = plugin.ArchipelagoEnabled;
         bool connected = plugin.Client != null && plugin.Client.IsConnected;
 
         GUILayout.BeginVertical();
 
-        GUILayout.Label(connected ? "Status: Connected" : "Status: Disconnected");
+        bool enabledToggle = GUILayout.Toggle(enabled, "Enable Archipelago Randomizer");
+        if (enabledToggle != _archipelagoEnabled)
+        {
+            _archipelagoEnabled = enabledToggle;
+            plugin.ArchipelagoEnabled = enabledToggle;
+            enabled = enabledToggle;
+            connected = plugin.Client != null && plugin.Client.IsConnected;
+        }
+
+        if (!enabled)
+        {
+            GUILayout.Label("Status: Disabled (vanilla mode)");
+        }
+        else
+        {
+            GUILayout.Label(connected ? "Status: Connected" : "Status: Disconnected");
+        }
 
         // Active goal progress (from slot data and in-game tracking).
         string goalProgress = GameBridge.GetGoalProgressText();
@@ -194,18 +221,36 @@ public sealed class ArchipelagoUI : MonoBehaviour
         _password = GUILayout.PasswordField(_password ?? string.Empty, '*');
         GUILayout.EndHorizontal();
 
-        bool readOnlySync = GUILayout.Toggle(
-            _readOnlySync,
-            "Read-only co-op sync (receive items, don't send checks)");
-        if (readOnlySync != _readOnlySync)
+        GUILayout.Space(4f);
+        GUILayout.Label("Co-op Role");
+        ArchipelagoRole selectedRole = _role;
+        if (GUILayout.Toggle(
+                _role == ArchipelagoRole.HostOrSolo,
+                "Host / Solo (sends checks & applies all items)",
+                "Button") && _role != ArchipelagoRole.HostOrSolo)
         {
-            _readOnlySync = readOnlySync;
-            plugin.ReadOnlySync = readOnlySync;
+            selectedRole = ArchipelagoRole.HostOrSolo;
+        }
+        if (GUILayout.Toggle(
+                _role == ArchipelagoRole.Teammate,
+                "Teammate (co-op guest - syncs voice spells & log only, won't duplicate checks)",
+                "Button") && _role != ArchipelagoRole.Teammate)
+        {
+            selectedRole = ArchipelagoRole.Teammate;
+        }
+        if (selectedRole != _role)
+        {
+            _role = selectedRole;
+            plugin.Role = selectedRole;
         }
 
         GUILayout.Space(6f);
         GUILayout.BeginHorizontal();
-        if (connected)
+        if (!enabled)
+        {
+            GUILayout.Label("Archipelago disabled - connect controls are off.");
+        }
+        else if (connected)
         {
             if (GUILayout.Button("Disconnect"))
             {

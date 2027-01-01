@@ -29,7 +29,7 @@ internal static class VoiceSpellCastChosenPatch
     [HarmonyPostfix]
     private static void Postfix(VoiceSpell __instance, int index, bool voiceCasted)
     {
-        if (!NetworkServer.active || __instance == null)
+        if (!GameBridge.IsArchipelagoEnabled || !NetworkServer.active || __instance == null)
         {
             return;
         }

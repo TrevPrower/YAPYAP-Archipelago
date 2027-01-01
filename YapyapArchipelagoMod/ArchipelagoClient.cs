@@ -11,6 +11,17 @@ using Newtonsoft.Json.Linq;
 namespace YapyapArchipelagoMod;
 
 /// <summary>
+/// Co-op role for the Archipelago client. Host/Solo sends checks and applies
+/// all items; Teammate is a co-op guest that only syncs voice spells/logs and
+/// never duplicates checks or applies items.
+/// </summary>
+public enum ArchipelagoRole
+{
+    HostOrSolo = 0,
+    Teammate = 1,
+}
+
+/// <summary>
 /// Minimal Archipelago websocket client used by the YAPYAP mod.
 /// Archipelago websocket messages are JSON arrays of packet objects (JArray),
 /// both inbound and outbound. Item/location ID mappings are discovered from
@@ -44,7 +55,7 @@ public sealed class ArchipelagoClient : IDisposable
     private string _password = string.Empty;
     private string _seedName = string.Empty;
     private bool _connected;
-    private bool _readOnlySync;
+    private ArchipelagoRole _role = ArchipelagoRole.HostOrSolo;
 
     public event Action<string> OnStatus;
     public event Action<string, int, int> OnItemReceived;
@@ -66,11 +77,16 @@ public sealed class ArchipelagoClient : IDisposable
     public bool HasLocationMapping => _locationNameToId.Count > 0;
 
     /// <summary>
-    /// When true the client still receives items (including VoiceSpell
-    /// unlocks) but never sends LocationChecks or goal status updates. Used by
-    /// co-op clients syncing the same slot in read-only mode.
+    /// Co-op role. Teammate clients never send LocationChecks or goal status
+    /// updates (they receive voice spell sync and log messages from the host).
     /// </summary>
-    public bool IsReadOnlySync => _readOnlySync;
+    public ArchipelagoRole Role
+    {
+        get => _role;
+        set => _role = value;
+    }
+
+    public bool IsTeammate => _role == ArchipelagoRole.Teammate;
 
     /// <summary>Seed name reported by the server's RoomInfo packet.</summary>
     public string SeedName => _seedName;
@@ -87,7 +103,7 @@ public sealed class ArchipelagoClient : IDisposable
         }
     }
 
-    public void Connect(string host, int port, string slotName, string password, bool readOnlySync = false)
+    public void Connect(string host, int port, string slotName, string password, ArchipelagoRole role = ArchipelagoRole.HostOrSolo)
     {
         Disconnect();
 
@@ -95,7 +111,7 @@ public sealed class ArchipelagoClient : IDisposable
         _port = port > 0 ? port : 38281;
         _slotName = string.IsNullOrWhiteSpace(slotName) ? "Player" : slotName.Trim();
         _password = password ?? string.Empty;
-        _readOnlySync = readOnlySync;
+        _role = role;
         _seedName = string.Empty;
 
         ResetSessionQueues();
@@ -106,7 +122,7 @@ public sealed class ArchipelagoClient : IDisposable
         _socket.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
 
         Status($"Connecting to {_host}:{_port} as '{_slotName}'" +
-               (_readOnlySync ? " [read-only sync]..." : "..."));
+               (_role == ArchipelagoRole.Teammate ? " [teammate]..." : "..."));
         _ = Task.Run(() => RunConnectionAsync(_socket, _cts.Token));
     }
 
@@ -133,7 +149,6 @@ public sealed class ArchipelagoClient : IDisposable
         _cts = null;
         _socket = null;
         _seedName = string.Empty;
-        _readOnlySync = false;
 
         try
         {
@@ -169,7 +184,7 @@ public sealed class ArchipelagoClient : IDisposable
 
     public void SendLocationCheck(string locationName)
     {
-        if (string.IsNullOrWhiteSpace(locationName) || _readOnlySync)
+        if (string.IsNullOrWhiteSpace(locationName) || IsTeammate)
         {
             return;
         }
@@ -194,7 +209,7 @@ public sealed class ArchipelagoClient : IDisposable
 
     public bool SendLocationId(int locationId)
     {
-        if (_readOnlySync)
+        if (IsTeammate)
         {
             return false;
         }
@@ -223,7 +238,7 @@ public sealed class ArchipelagoClient : IDisposable
 
     private void SendLocationPacket(int locationId)
     {
-        if (_readOnlySync)
+        if (IsTeammate)
         {
             return;
         }
@@ -663,6 +678,11 @@ public sealed class ArchipelagoClient : IDisposable
     /// </summary>
     public void SendStatusUpdate()
     {
+        if (IsTeammate)
+        {
+            return;
+        }
+
         JObject packet = new()
         {
             ["cmd"] = "StatusUpdate",

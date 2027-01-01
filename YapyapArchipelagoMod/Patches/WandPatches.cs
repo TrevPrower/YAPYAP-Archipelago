@@ -14,7 +14,7 @@ internal static class WandPickedUpPatch
     [HarmonyPostfix]
     private static void Postfix(NetworkPuppetWandProp __instance)
     {
-        if (!NetworkServer.active || __instance == null)
+        if (!GameBridge.IsArchipelagoEnabled || !NetworkServer.active || __instance == null)
         {
             return;
         }
@@ -38,7 +38,7 @@ internal static class WandEnteredInventoryPatch
     [HarmonyPostfix]
     private static void Postfix(NetworkPuppetWandProp __instance)
     {
-        if (!NetworkServer.active || __instance == null)
+        if (!GameBridge.IsArchipelagoEnabled || !NetworkServer.active || __instance == null)
         {
             return;
         }
@@ -90,7 +90,7 @@ internal static class BookPageUnlockedPatch
     [HarmonyPostfix]
     private static void Postfix(BookPageRuntime page)
     {
-        if (!NetworkServer.active || page == null)
+        if (!GameBridge.IsArchipelagoEnabled || !NetworkServer.active || page == null)
         {
             return;
         }
@@ -113,7 +113,7 @@ internal static class GrimoirePageUnlockedPatch
     [HarmonyPostfix]
     private static void Postfix(BookPageRuntime page)
     {
-        if (!NetworkServer.active || page == null)
+        if (!GameBridge.IsArchipelagoEnabled || !NetworkServer.active || page == null)
         {
             return;
         }

@@ -17,8 +17,8 @@ public struct ApVoiceSpellUnlockMessage : NetworkMessage
 /// <summary>
 /// Host -> client synchronization for co-op. The host broadcasts VoiceSpell
 /// unlocks as they arrive from Archipelago and replays the current set to
-/// players who join later. Non-host clients can also connect to the same
-/// Archipelago slot in read-only mode (see ArchipelagoClient.IsReadOnlySync).
+/// players who join later. Teammate clients can also connect to the same
+/// Archipelago slot in teammate mode (see ArchipelagoClient.IsTeammate).
 /// </summary>
 public static class CoopSync
 {

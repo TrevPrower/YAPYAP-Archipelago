@@ -98,7 +98,7 @@ public static class LobbySync
             return;
         }
 
-        bool connected = plugin.Client != null && plugin.Client.IsConnected;
+        bool connected = plugin.ArchipelagoEnabled && plugin.Client != null && plugin.Client.IsConnected;
         string desiredName = connected
             ? AddApTag(currentName)
             : RemoveApTag(currentName);
@@ -119,8 +119,9 @@ public static class LobbySync
 
     private static void TryAutoFillFromLobby(YapyapArchipelagoPlugin plugin, SteamController steam)
     {
-        if (!plugin.AutoFillFromLobby)
+        if (!plugin.ArchipelagoEnabled || !plugin.AutoFillFromLobby)
         {
+            _lastAutoFillKey = string.Empty;
             return;
         }
 
